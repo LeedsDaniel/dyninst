@@ -238,6 +238,7 @@ class DYNINST_EXPORT Block :
     friend class Parser;
  public:
     typedef std::map<Offset, InstructionAPI::Instruction> Insns;
+    typedef std::vector<std::pair<Offset, size_t>> InsnLengths;
     typedef std::set<Edge*> edgelist;
 public:
     static Block * sink_block;
@@ -282,6 +283,10 @@ public:
 
     virtual void getInsns(Insns &insns) const;
     InstructionAPI::Instruction getInsn(Offset o) const;
+
+    /* The address and size of each instruction, in address order: the same
+     * as getInsns gives, without building the full instructions. */
+    void getInsnLengths(InsnLengths &lengths) const;
 
     bool wasUserAdded() const;
 

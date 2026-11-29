@@ -24,6 +24,12 @@ target_link_libraries(x86_bind_eval_tests PRIVATE instructionAPI)
 add_test(NAME instructionAPI_x86_bind_eval_tests COMMAND x86_bind_eval_tests)
 set_tests_properties(instructionAPI_x86_bind_eval_tests PROPERTIES LABELS "integration")
 
+add_executable(x86_decode_length_tests decode_length.cpp)
+target_compile_options(x86_decode_length_tests PRIVATE ${SUPPORTED_CXX_WARNING_FLAGS})
+target_link_libraries(x86_decode_length_tests PRIVATE instructionAPI)
+add_test(NAME instructionAPI_x86_decode_length_tests COMMAND x86_decode_length_tests)
+set_tests_properties(instructionAPI_x86_decode_length_tests PROPERTIES LABELS "integration")
+
 add_executable(x86_farcall_tests farcall.cpp)
 target_compile_options(x86_farcall_tests PRIVATE ${SUPPORTED_CXX_WARNING_FLAGS})
 target_link_libraries(x86_farcall_tests PRIVATE instructionAPI)
