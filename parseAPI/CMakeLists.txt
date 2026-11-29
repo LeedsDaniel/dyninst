@@ -79,6 +79,7 @@ set(
   src/ProbabilisticParser.h
   src/StackTamperVisitor.h
   src/SymbolicExpression.h
+  src/ThunkCache.h
   src/ThunkData.h
   src/util.h
 )

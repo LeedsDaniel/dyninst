@@ -48,6 +48,7 @@
 #include "CodeObject.h"
 #include "CFG.h"
 #include "ParseCallback.h"
+#include "ThunkCache.h"
 
 #include "common/src/dthread.h"
 #include <boost/thread/lockable_adapter.hpp>
@@ -82,6 +83,9 @@ namespace Dyninst {
 
             // region data store
             ParseData *_parse_data;
+
+            // Thunk-scan results shared by all jump-table analyses (see ThunkCache.h)
+            ThunkCache _thunk_cache;
 
             // All allocated frames
             LockFreeQueue<ParseFrame *> frames;
@@ -179,6 +183,8 @@ namespace Dyninst {
             bool finalize(Function *f);
 
             ParseData *parse_data() { return _parse_data; }
+
+            ThunkCache &thunk_cache() { return _thunk_cache; }
 
         private:
             void parse_vanilla();
