@@ -1,5 +1,7 @@
 #include "dyntypes.h"
 #include "IndirectAnalyzer.h"
+#include "ThunkCache.h"
+#include "Parser.h"
 
 #include "Register.h"
 #include "BoundFactCalculator.h"
@@ -272,13 +274,13 @@ void IndirectControlFlowAnalyzer::GetAllReachableBlock() {
 }
 
 
-static Address ThunkAdjustment(Address afterThunk, MachRegister reg, ParseAPI::Block *b) {
+static Address ThunkAdjustment(Address afterThunk, MachRegister reg, ParseAPI::Block *b, Address end) {
     // After the call to thunk, there is usually
     // an add insturction like ADD ebx, OFFSET to adjust
     // the value coming out of thunk.
    
     const unsigned char* buf = (const unsigned char*) (b->region()->getPtrToInstruction(afterThunk));
-    InstructionDecoder dec(buf, b->end() - b->start(), b->obj()->cs()->getArch());
+    InstructionDecoder dec(buf, end - b->start(), b->obj()->cs()->getArch());
     Instruction nextInsn = dec.decode();
     // It has to be an add
     if (nextInsn.getOperation().getID() != e_add) return 0;
@@ -294,22 +296,16 @@ static Address ThunkAdjustment(Address afterThunk, MachRegister reg, ParseAPI::B
     return res.convert<Address>();
 }
 
-void IndirectControlFlowAnalyzer::FindAllThunks() {
-    // Enumuerate every block to find thunk
-    for (auto bit = reachable.begin(); bit != reachable.end(); ++bit) {
-        // We intentional treat a getting PC call as a special case that does not
-	// end a basic block. So, we need to check every instruction to find all thunks
-        ParseAPI::Block *b = *bit;
-	const unsigned char* buf =
-            (const unsigned char*)(b->region()->getPtrToInstruction(b->start()));
-	if( buf == NULL ) {
-	    parsing_printf("%s[%d]: failed to get pointer to instruction by offset\n",FILE__, __LINE__);
-	    return;
-	}
-	InstructionDecoder dec(buf, b->end() - b->start(), b->obj()->cs()->getArch());
-	InsnAdapter::IA_IAPI* insnBlock = InsnAdapter::IA_IAPI::makePlatformIA_IAPI(b->obj()->cs()->getArch(), dec, b->start(), b->obj() , b->region(), b->obj()->cs(), b);
-	Address cur = b->start();
-	while (cur < b->end()) {
+// Decode [b->start(), end) and list the calls to thunks in it, in address
+// order, one entry per register each thunk writes.
+static void ScanBlockForThunks(ParseAPI::Block *b, const unsigned char *buf, Address end,
+                               ThunkCache::Entries &out) {
+    // We intentional treat a getting PC call as a special case that does not
+    // end a basic block. So, we need to check every instruction to find all thunks
+    InstructionDecoder dec(buf, end - b->start(), b->obj()->cs()->getArch());
+    InsnAdapter::IA_IAPI* insnBlock = InsnAdapter::IA_IAPI::makePlatformIA_IAPI(b->obj()->cs()->getArch(), dec, b->start(), b->obj() , b->region(), b->obj()->cs(), b);
+    Address cur = b->start();
+    while (cur < end) {
         if (insnBlock->getInstruction().isCall() && insnBlock->isThunk()) {
             bool valid;
             Address addr;
@@ -325,20 +321,52 @@ void IndirectControlFlowAnalyzer::FindAllThunks() {
                 thunkFirst.getWriteSet(thunkTargetRegs);
 
                 for (auto curReg = thunkTargetRegs.begin(); curReg != thunkTargetRegs.end(); ++curReg) {
-                    ThunkInfo t;
-                    t.reg = (*curReg)->getID();
-                    t.value = insnBlock->getAddr() + insnBlock->getInstruction().size();
-                    t.value += ThunkAdjustment(t.value, t.reg, b);
-                    t.block = b;
-                    thunks.insert(make_pair(insnBlock->getAddr(), t));
-                    parsing_printf("\tfind thunk at %lx, storing value %lx to %s\n", insnBlock->getAddr(), t.value , t.reg.name().c_str());
+                    ThunkCacheEntry e;
+                    e.insn = insnBlock->getAddr();
+                    e.reg = (*curReg)->getID();
+                    e.value = insnBlock->getAddr() + insnBlock->getInstruction().size();
+                    e.value += ThunkAdjustment(e.value, e.reg, b, end);
+                    out.push_back(e);
                 }
             }
         }
-	    cur += insnBlock->getInstruction().size();
-	    if (cur < b->end()) insnBlock->advance();
-	}
-	delete insnBlock;
+        cur += insnBlock->getInstruction().size();
+        if (cur < end) insnBlock->advance();
+    }
+    delete insnBlock;
+}
+
+void IndirectControlFlowAnalyzer::FindAllThunks() {
+    // In defensive mode, dyninstAPI overwrites code bytes in place and
+    // re-parses them, so a cached scan could be stale; always scan there.
+    auto *obj = block->obj();
+    ThunkCache *cache = obj->defensiveMode() ? nullptr : &obj->parser->thunk_cache();
+    // Enumerate every block to find thunks
+    for (auto bit = reachable.begin(); bit != reachable.end(); ++bit) {
+        ParseAPI::Block *b = *bit;
+        const unsigned char* buf =
+            (const unsigned char*)(b->region()->getPtrToInstruction(b->start()));
+        if( buf == NULL ) {
+            parsing_printf("%s[%d]: failed to get pointer to instruction by offset\n",FILE__, __LINE__);
+            return;
+        }
+        // Read the end once: the key and the scan must agree even if
+        // another thread splits b meanwhile.
+        Address end = b->end();
+        ThunkCache::Key key(b->region(), std::make_pair(b->start(), end));
+        ThunkCache::Entries entries;
+        if (!cache || !cache->find(key, entries)) {
+            ScanBlockForThunks(b, buf, end, entries);
+            if (cache) cache->insert(key, entries);
+        }
+        for (auto const &e : entries) {
+            ThunkInfo t;
+            t.reg = e.reg;
+            t.value = e.value;
+            t.block = b;
+            thunks.insert(make_pair(e.insn, t));
+            parsing_printf("\tfind thunk at %lx, storing value %lx to %s\n", e.insn, t.value , t.reg.name().c_str());
+        }
     }
 }
 

@@ -44,6 +44,8 @@
 #include "CFG.h"
 #include "ParseContainers.h"
 
+class IndirectControlFlowAnalyzer;  // parseAPI internal
+
 namespace Dyninst {
 namespace ParseAPI {
 
@@ -64,6 +66,8 @@ typedef enum {
 
 class CodeObject {
    friend class CFGModifier;
+   // reads the Parser's thunk cache
+   friend class ::IndirectControlFlowAnalyzer;
  public:
     DYNINST_EXPORT static void version(int& major, int& minor, int& maintenance);
     typedef std::set<Function*,Function::less> funclist;
