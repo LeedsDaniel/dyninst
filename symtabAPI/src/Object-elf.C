@@ -2152,7 +2152,7 @@ bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
 
             if (sec && sec->getRegionName() == OPD_NAME && stype == Symbol::ST_FUNCTION) {
                 newsym = handle_opd_symbol(sec, newsym);
-                #pragma omp critical
+                #pragma omp critical (opdsymbols)
                 opdsymbols_.push_back(newsym);
             }
             {
@@ -2171,7 +2171,7 @@ bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
             }
             }
         }
-        #pragma omp critical
+        #pragma omp critical (dupkeys)
         {
         dupNames.insert(dupNames.end(), myDupNames.begin(), myDupNames.end());
         dupOffsets.insert(dupOffsets.end(), myDupOffsets.begin(), myDupOffsets.end());
@@ -2375,7 +2375,7 @@ dyn_scnp, Elf_X_Data &symdata,
             }
             }
         }
-        #pragma omp critical
+        #pragma omp critical (dupkeys)
         {
         dupNames.insert(dupNames.end(), myDupNames.begin(), myDupNames.end());
         dupOffsets.insert(dupOffsets.end(), myDupOffsets.begin(), myDupOffsets.end());
