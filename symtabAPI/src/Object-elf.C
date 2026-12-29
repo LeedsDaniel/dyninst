@@ -2005,6 +2005,21 @@ Symbol *ObjectELF::handle_opd_symbol(Region *opd, Symbol *sym) {
     return retval;
 }
 
+// Put the static symbols of every key back in symbol table order, as the
+// serial loop registered them.
+template <typename Map>
+static void sortStaticSymbols(Map &map) {
+    for (auto it = map.begin(); it != map.end(); ++it) {
+        std::vector<Symbol *> &syms = it->second;
+        if (syms.size() < 2)
+            continue;
+        std::stable_sort(syms.begin(),
+                         std::find_if(syms.begin(), syms.end(),
+                                      [](Symbol *s) { return s->isInDynSymtab(); }),
+                         [](Symbol *s1, Symbol *s2) { return s1->getIndex() < s2->getIndex(); });
+    }
+}
+
 // parse_symbols(): populate "allsymbols"
 bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
                            Elf_X_Shdr *bssscnp,
@@ -2143,6 +2158,8 @@ bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
         }
         }
         no_of_symbols_ = nregistered;
+        sortStaticSymbols(symbols_);
+        sortStaticSymbols(symsByOffset_);
     }
 #if defined(TIMED_PARSE)
     struct timeval endtime;
