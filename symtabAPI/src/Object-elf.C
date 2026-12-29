@@ -2005,14 +2005,19 @@ Symbol *ObjectELF::handle_opd_symbol(Region *opd, Symbol *sym) {
     return retval;
 }
 
-// Put the static symbols of every key back in symbol table order, as the
-// serial loop registered them.
-template <typename Map>
-static void sortStaticSymbols(Map &map) {
-    for (auto it = map.begin(); it != map.end(); ++it) {
-        std::vector<Symbol *> &syms = it->second;
-        if (syms.size() < 2)
+// Put the static symbols of each listed key back in symbol table order, as the
+// serial loop registered them. Each key is sorted under its own accessor, so
+// the keys can be handled in parallel.
+template <typename Map, typename Key>
+static void sortStaticSymbols(Map &map, std::vector<Key> &keys) {
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    #pragma omp parallel for schedule(dynamic, 64)
+    for (size_t k = 0; k < keys.size(); ++k) {
+        typename Map::accessor a;
+        if (!map.find(a, keys[k]))
             continue;
+        std::vector<Symbol *> &syms = a->second;
         std::stable_sort(syms.begin(),
                          std::find_if(syms.begin(), syms.end(),
                                       [](Symbol *s) { return s->isInDynSymtab(); }),
@@ -2040,8 +2045,14 @@ bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
     if (syms.isValid()) {
         std::vector<Symbol*> newsyms(syms.count());
         unsigned long nregistered = 0;
+        // Keys that got several symbols; their order is restored after the loop.
+        std::vector<std::string> dupNames;
+        std::vector<Offset> dupOffsets;
+        #pragma omp parallel
         {
-        #pragma omp parallel for schedule(dynamic, 1024) reduction(+:nregistered)
+        std::vector<std::string> myDupNames;
+        std::vector<Offset> myDupOffsets;
+        #pragma omp for schedule(dynamic, 1024) reduction(+:nregistered) nowait
         for (unsigned i = 0; i < syms.count(); i++) {
             //If it is not a dynamic executable then we need undefined symbols
             //in symtab section so that we can resolve symbol references. So
@@ -2146,20 +2157,29 @@ bool ObjectELF::parse_symbols(Elf_X_Data &symdata, Elf_X_Data &strdata,
             }
             {
             dyn_c_hash_map<std::string,std::vector<Symbol*>>::accessor a;
-            if(!symbols_.insert(a, {sname, {newsym}}))
+            if(!symbols_.insert(a, {sname, {newsym}})) {
                 a->second.push_back(newsym);
+                myDupNames.push_back(sname);
+            }
             }
             ++nregistered;
             {
             dyn_c_hash_map<Offset,std::vector<Symbol*>>::accessor a2;
-            if(!symsByOffset_.insert(a2, {newsym->getOffset(), {newsym}}))
+            if(!symsByOffset_.insert(a2, {newsym->getOffset(), {newsym}})) {
                 a2->second.push_back(newsym);
+                myDupOffsets.push_back(newsym->getOffset());
             }
+            }
+        }
+        #pragma omp critical
+        {
+        dupNames.insert(dupNames.end(), myDupNames.begin(), myDupNames.end());
+        dupOffsets.insert(dupOffsets.end(), myDupOffsets.begin(), myDupOffsets.end());
         }
         }
         no_of_symbols_ = nregistered;
-        sortStaticSymbols(symbols_);
-        sortStaticSymbols(symsByOffset_);
+        sortStaticSymbols(symbols_, dupNames);
+        sortStaticSymbols(symsByOffset_, dupOffsets);
     }
 #if defined(TIMED_PARSE)
     struct timeval endtime;
